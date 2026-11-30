@@ -16,7 +16,20 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path,include
-from .views import listcategories,user_api,listevent,modifyevent,Register,DownloadInvoice,CreateOrderView,VerifyPaymentView,myevent
+from django.conf.urls.static import static
+from eventManagement import settings
+from .views import (
+    listcategories,
+    user_api,
+    listevent,
+    modifyevent,
+    Register,
+    DownloadInvoice,
+    CreateOrderView,
+    VerifyPaymentView,
+    myevent,
+   
+)
 from rest_framework import routers
 from rest_framework_simplejwt.views import TokenObtainPairView,TokenRefreshView 
 
@@ -26,20 +39,26 @@ routr=routers.DefaultRouter()
 routr.register("registration",Register ,basename='record')
 
 urlpatterns = [
+   
     path('admin/', admin.site.urls),
     path("user/",user_api.as_view()),
-    path("user/<int:pk>",user_api.as_view()),
+    path("user/<int:pk>/",user_api.as_view()),
     path("categories/",listcategories.as_view()),
     path('list/event/',listevent.as_view()),
     path('list/event/<slug:slug>/',modifyevent.as_view()),
-    path('list/event/<slug:slug>/cancel',modifyevent.as_view()),
-    path('list/event/<slug:slug>/publish',modifyevent.as_view()),
-    path('/my-events/',myevent.as_view()),
+    path('list/event/<slug:slug>/cancel/',modifyevent.as_view()),
+    path('list/event/<slug:slug>/publish/',modifyevent.as_view()),
+    path('my-events/',myevent.as_view()),
     path("",include(routr.urls)),
     path('auth/token/',TokenObtainPairView.as_view()),
     path('auth/tokenrefresh/',TokenRefreshView.as_view()),
     path('generatePdf/<int:invoice_id>',DownloadInvoice.as_view()),
     path('create-order/',CreateOrderView.as_view()),
-    path('verify-payment/',VerifyPaymentView.as_view())
+    path('verify-payment/',VerifyPaymentView.as_view()),
+
 
 ]
+urlpatterns += static(
+        settings.MEDIA_URL,
+        document_root=settings.MEDIA_ROOT
+    )

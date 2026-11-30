@@ -25,7 +25,7 @@ class Registration(models.Model):
     cancelled_at    = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        #unique_together = ('event', 'user')
+        unique_together = ('event', 'user')
         ordering = ['-registered_at']
         
     def __str__(self):

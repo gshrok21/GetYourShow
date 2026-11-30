@@ -84,7 +84,7 @@ class myevent(ListAPIView):
 
         
 class modifyevent(RetrieveUpdateDestroyAPIView):
-    authentication_classes=[SessionAuthentication]
+    authentication_classes=[JWTAuthentication]
     permission_classes=[IsOwner]
     queryset=Event.objects.all()
     serializer_class=EventSerializer
@@ -92,7 +92,7 @@ class modifyevent(RetrieveUpdateDestroyAPIView):
     
     
 class Register(viewsets.ViewSet):
-    authentication_classes=[SessionAuthentication]
+    authentication_classes=[JWTAuthentication]
     permission_classes=[myregistered]
     def list(self,request):
         d=Registration.objects.filter(user=request.user)
@@ -118,7 +118,7 @@ class Register(viewsets.ViewSet):
         return Response({'msg':"data deleted"})
         
         
-    @action(detail=True, methods=["get"],)
+    @action(detail=True, methods=["get"])
     def check_in(self,request,pk=None):
         reg=Registration.objects.get(pk=pk,event__organizer__id=request.user.pk)
         reg.check_in()
