@@ -25,8 +25,15 @@ class Registration(models.Model):
     cancelled_at    = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        unique_together = ('event', 'user')
         ordering = ['-registered_at']
+        # One ACTIVE booking per user per event. A cancelled booking no longer blocks booking the event again.
+        constraints = [
+            models.UniqueConstraint(
+                fields=['event', 'user'],
+                condition=~models.Q(status='cancelled'),
+                name='one_active_registration_per_event_user',
+            )
+        ]
         
     def __str__(self):
         return f'{self.user.username} → {self.event.title} [{self.status}]'

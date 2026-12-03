@@ -1,30 +1,42 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <style>
-        body { font-family: Arial; }
-        .container { padding: 20px; }
-        h2 { color: #2c3e50; }
-        .box {
-            border: 1px solid #ccc;
-            padding: 10px;
-            margin-top: 10px;
-        }
-    </style>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 18mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #151A2F; font-size: 12px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .muted { color: #5B6280; }
+  .head { display: flex; justify-content: space-between; border-bottom: 2px solid #3B3FD8; padding-bottom: 10px; margin-bottom: 18px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #DCE0EC; vertical-align: top; }
+  th { width: 32%; color: #5B6280; font-weight: normal; }
+  .total td { font-size: 15px; font-weight: bold; border-bottom: 0; }
+</style>
 </head>
 <body>
-<div class="container">
-    <h2>Event Invoice</h2>
-
-    <div class="box">
-        <p><strong>Event:</strong> {{ event }}</p>
-        <p><strong>User:</strong> {{ user }}</p>
-        <p><strong>Status:</strong> {{ status }}</p>
-        <p><strong>Registered At:</strong> {{ registered_at }}</p>
-        <p><strong>Amount:</strong> ₹{{ notes }}</p>
+  <div class="head">
+    <div><h1>Invoice</h1><div class="muted">GetYourShow</div></div>
+    <div style="text-align:right">
+      <div><strong>{{ invoice.number|default:invoice.id }}</strong></div>
+      <div class="muted">{{ invoice.created_at|date:"d M Y" }}</div>
     </div>
+  </div>
 
-    <p>Thank you for registering 🎉</p>
-</div>
+  <strong>Billed to</strong>
+  <div>{% if customer.first_name %}{{ customer.first_name }} {{ customer.last_name|default:"" }}{% else %}{{ customer.username }}{% endif %}</div>
+  <div class="muted">{{ customer.email }} &middot; {{ customer.mob }}</div>
+
+  <table>
+    <tr><th>Event</th><td>{{ event.title }}</td></tr>
+    <tr><th>Starts</th><td>{{ event.start_date|date:"D, d M Y, H:i" }} (UTC)</td></tr>
+    <tr><th>{% if event.is_online %}Format{% else %}Location{% endif %}</th><td>{% if event.is_online %}Online event{% else %}{{ event.location }}{% endif %}</td></tr>
+    <tr><th>Booking reference</th><td>#{{ reg.id }}</td></tr>
+    {% if payment %}<tr><th>Payment reference</th><td>{{ payment.payment_id }}</td></tr>{% endif %}
+    <tr><th>Payment status</th><td>{% if reg.paid %}Paid{% else %}Not paid{% endif %}</td></tr>
+    <tr class="total"><th>Amount</th><td>&#8377;{{ reg.amount_to_pay }}</td></tr>
+  </table>
+
+  <p class="muted" style="margin-top:24px">Thank you for booking with GetYourShow.</p>
 </body>
 </html>
