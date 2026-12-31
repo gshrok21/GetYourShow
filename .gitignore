@@ -8,3 +8,5 @@ frontend
 /db.sqlite3
 media/events/*
 media/invoices/*
+.postman
+.postman/*
