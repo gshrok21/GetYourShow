@@ -2,3 +2,9 @@
 .env.env.*
 db.sqlite3
 _pycache_
+/frontend
+frontend/*
+frontend
+/db.sqlite3
+media/events/*
+media/invoices/*

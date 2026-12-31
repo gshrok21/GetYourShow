@@ -1,16 +1,21 @@
 import razorpay
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count, Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
-from rest_framework.generics import (CreateAPIView, GenericAPIView, ListAPIView,
-                                     RetrieveUpdateDestroyAPIView)
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import (
+    CreateAPIView,
+    GenericAPIView,
+    ListAPIView,
+    RetrieveUpdateDestroyAPIView,
+)
 from rest_framework.mixins import CreateModelMixin, ListModelMixin
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -24,55 +29,115 @@ from invoice.models import Invoice
 from payments.models import Payment
 from payments.serializers import PaymentSerializer
 from registration.models import Registration
-from registration.serializers import RegistrationSerializer
+from registration.serializers import (
+    OrganizerRegistrationSerializer,
+    RegistrationSerializer,
+)
 from user_records.models import CustomUser_details
 from user_records.serializers import user_serializer
 
 from .task import generate_invoice_task
 
 
+def _annotated_events():
+    return Event.objects.select_related('category', 'organizer').annotate(
+        active_registrations_count=Count(
+            'registrations',
+            filter=~Q(registrations__status='cancelled'),
+        )
+    )
+
+
+def _check_event_owner(user, event):
+    if event.organizer != user and not user.is_staff:
+        raise PermissionDenied('You do not have permission to manage this event.')
+
+
 # --------------------------------------------------------------------------
-# Users  (unchanged behaviour, but proper HTTP status codes / 404s)
-# NOTE: these endpoints are still public. Restrict them before production.
+# Users
 # --------------------------------------------------------------------------
 class user_api(APIView):
+    authentication_classes = [JWTAuthentication]
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    def _check_user_access(self, request, pk):
+        if pk is None:
+            raise ValidationError({'detail': 'User id is required.'})
+        if request.user.pk != pk and not request.user.is_staff:
+            raise PermissionDenied('You can only access your own account.')
+
     def get(self, request, pk=None, format=None):
-        if pk:
+        if pk is not None:
+            self._check_user_access(request, pk)
             obj = get_object_or_404(CustomUser_details, pk=pk)
             return Response(user_serializer(obj).data)
 
-        obj = CustomUser_details.objects.all()
-        return Response(user_serializer(obj, many=True).data)
+        if request.user.is_staff:
+            obj = CustomUser_details.objects.all().order_by('id')
+            return Response(user_serializer(obj, many=True).data)
+        return Response([user_serializer(request.user).data])
 
     def post(self, request):
         serializer = user_serializer(data=request.data)
         if serializer.is_valid():
-            serializer.save()
-            return Response({'msg': "data saved"}, status=status.HTTP_201_CREATED)
+            user = serializer.save()
+            return Response(
+                {'msg': 'data saved', 'user': user_serializer(user).data},
+                status=status.HTTP_201_CREATED,
+            )
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, pk=None, format=None):
+        self._check_user_access(request, pk)
         obj = get_object_or_404(CustomUser_details, pk=pk)
         serializer = user_serializer(obj, data=request.data, partial=True)
         if serializer.is_valid():
-            serializer.save()
-            return Response({"msg": "updated record"})
+            user = serializer.save()
+            return Response({'msg': 'updated record', 'user': user_serializer(user).data})
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk=None, format=None):
+        self._check_user_access(request, pk)
         obj = get_object_or_404(CustomUser_details, pk=pk)
         obj.delete()
-        return Response({"msg": "deleted record"})
+        return Response({'msg': 'deleted record'})
+
+
+class current_user_api(APIView):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(user_serializer(request.user).data)
+
+    def patch(self, request):
+        serializer = user_serializer(request.user, data=request.data, partial=True)
+        if serializer.is_valid():
+            user = serializer.save()
+            return Response({'msg': 'updated record', 'user': user_serializer(user).data})
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request):
+        request.user.delete()
+        return Response({'msg': 'deleted record'})
 
 
 # --------------------------------------------------------------------------
-# Categories and events (unchanged)
+# Categories and events
 # --------------------------------------------------------------------------
 class listcategories(GenericAPIView, ListModelMixin, CreateModelMixin):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAuthenticated]
-    queryset = event_category.objects.all()
+    queryset = event_category.objects.all().order_by('name')
     serializer_class = category_serializer
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [AllowAny()]
+        return [IsAuthenticated()]
 
     def get(self, request):
         return self.list(request)
@@ -83,24 +148,132 @@ class listcategories(GenericAPIView, ListModelMixin, CreateModelMixin):
 
 class listevent(ListAPIView, CreateAPIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAuthenticated]
-    queryset = Event.objects.all()
     serializer_class = EventSerializer
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    def get_queryset(self):
+        qs = _annotated_events()
+        params = self.request.query_params
+
+        requested_status = params.get('status')
+        if requested_status and self.request.user.is_authenticated and self.request.user.is_staff:
+            qs = qs.filter(status=requested_status)
+        else:
+            qs = qs.filter(status='published')
+
+        category = params.get('category')
+        if category:
+            if category.isdigit():
+                qs = qs.filter(category_id=int(category))
+            else:
+                qs = qs.filter(category__slug=category)
+
+        search = params.get('search')
+        if search:
+            qs = qs.filter(
+                Q(title__icontains=search)
+                | Q(description__icontains=search)
+                | Q(location__icontains=search)
+            )
+
+        is_free = params.get('is_free')
+        if is_free in ('true', 'false'):
+            qs = qs.filter(is_free=(is_free == 'true'))
+
+        is_online = params.get('is_online')
+        if is_online in ('true', 'false'):
+            qs = qs.filter(is_online=(is_online == 'true'))
+
+        return qs.order_by('start_date', '-created_at')
+
+    def perform_create(self, serializer):
+        serializer.save(organizer=self.request.user)
 
 
 class myevent(ListAPIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsAuthenticated]
-    queryset = Event.objects.all()
     serializer_class = EventSerializer
+
+    def get_queryset(self):
+        qs = _annotated_events().filter(organizer=self.request.user)
+        status_filter = self.request.query_params.get('status')
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        return qs.order_by('-created_at')
 
 
 class modifyevent(RetrieveUpdateDestroyAPIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsOwner]
-    queryset = Event.objects.all()
     serializer_class = EventSerializer
-    lookup_field = "slug"
+    lookup_field = 'slug'
+
+    def get_queryset(self):
+        return _annotated_events()
+
+
+class EventPublishView(APIView):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        event = get_object_or_404(_annotated_events(), slug=slug)
+        _check_event_owner(request.user, event)
+
+        if event.status == 'completed':
+            raise ValidationError({'status': ['A completed event cannot be published.']})
+        if event.status == 'cancelled':
+            raise ValidationError({'status': ['A cancelled event cannot be published.']})
+        if event.is_online and not event.online_link:
+            raise ValidationError({'online_link': ['Online link is required before publishing.']})
+        if not event.is_free and (event.price is None or event.price <= 0):
+            raise ValidationError({'price': ['A positive price is required before publishing.']})
+
+        event.status = 'published'
+        event.save(update_fields=['status', 'updated_at'])
+        return Response(EventSerializer(event, context={'request': request}).data)
+
+
+class EventCancelView(APIView):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        event = get_object_or_404(_annotated_events(), slug=slug)
+        _check_event_owner(request.user, event)
+
+        if event.status == 'cancelled':
+            raise ValidationError({'status': ['This event is already cancelled.']})
+        if event.status == 'completed':
+            raise ValidationError({'status': ['A completed event cannot be cancelled.']})
+
+        event.status = 'cancelled'
+        event.save(update_fields=['status', 'updated_at'])
+        return Response(EventSerializer(event, context={'request': request}).data)
+
+
+class EventRegistrationsView(APIView):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, slug):
+        event = get_object_or_404(Event, slug=slug)
+        _check_event_owner(request.user, event)
+
+        regs = (
+            Registration.objects.filter(event=event)
+            .select_related('event', 'user', 'invoice')
+            .prefetch_related('payments')
+            .order_by('-registered_at')
+        )
+        return Response(
+            OrganizerRegistrationSerializer(regs, many=True, context={'request': request}).data
+        )
 
 
 # --------------------------------------------------------------------------
@@ -111,9 +284,11 @@ class Register(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     def _own(self, request):
-        return (Registration.objects.filter(user=request.user)
-                .select_related('event', 'invoice')
-                .prefetch_related('payments'))
+        return (
+            Registration.objects.filter(user=request.user)
+            .select_related('event', 'invoice')
+            .prefetch_related('payments')
+        )
 
     def _data(self, request, obj, many=False):
         return RegistrationSerializer(obj, many=many, context={'request': request}).data
@@ -153,8 +328,10 @@ class Register(viewsets.ViewSet):
             instance = serializer.save(user=request.user, amount_to_pay=amount)
 
         instance = self._own(request).get(pk=instance.pk)
-        return Response({'msg': 'details saved', 'context': self._data(request, instance)},
-                        status=status.HTTP_201_CREATED)
+        return Response(
+            {'msg': 'details saved', 'context': self._data(request, instance)},
+            status=status.HTTP_201_CREATED,
+        )
 
     def destroy(self, request, pk=None):
         reg = get_object_or_404(self._own(request), pk=pk)
@@ -163,19 +340,30 @@ class Register(viewsets.ViewSet):
         reg.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @action(detail=True, methods=["post"])
+    @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
         """Customer cancels their own booking. No automatic refund is made."""
-        reg = get_object_or_404(self._own(request), pk=pk)
-        if reg.status in ('cancelled', 'attended'):
-            raise ValidationError({'detail': f'A {reg.status} booking cannot be cancelled.'})
-        reg.cancel()
-        return Response({'detail': 'Booking cancelled.', 'registration': self._data(request, self._own(request).get(pk=reg.pk))})
+        with transaction.atomic():
+            reg = get_object_or_404(
+                Registration.objects.select_for_update(),
+                pk=pk,
+                user=request.user,
+            )
+            if reg.status in ('cancelled', 'attended'):
+                raise ValidationError({'detail': f'A {reg.status} booking cannot be cancelled.'})
+            reg.cancel()
+        return Response({
+            'detail': 'Booking cancelled.',
+            'registration': self._data(request, self._own(request).get(pk=reg.pk)),
+        })
 
-    @action(detail=True, methods=["post"])
+    @action(detail=True, methods=['post'])
     def check_in(self, request, pk=None):
         """Organiser of the event checks a customer in."""
-        reg = get_object_or_404(Registration, pk=pk, event__organizer=request.user)
+        qs = Registration.objects.filter(pk=pk)
+        if not request.user.is_staff:
+            qs = qs.filter(event__organizer=request.user)
+        reg = get_object_or_404(qs)
         if reg.checked_in:
             raise ValidationError({'detail': 'Already checked in.'})
         if reg.status == 'cancelled':
@@ -200,7 +388,7 @@ class DownloadInvoice(APIView):
         return FileResponse(
             invoice.file.open('rb'),
             as_attachment=True,
-            filename=f"invoice_{invoice.number or invoice.id}.pdf",
+            filename=f'invoice_{invoice.number or invoice.id}.pdf',
         )
 
 
@@ -216,14 +404,26 @@ class CreateOrderView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        raw_id = request.data.get('_id')
+        if raw_id is None:
+            raw_id = request.data.get('registration_id')
         try:
-            pk = int(request.data.get('_id'))
+            pk = int(raw_id)
         except (TypeError, ValueError):
-            return Response({'detail': '_id (the booking id) is required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {'detail': '_id (the booking id) is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        reg = get_object_or_404(Registration, id=pk, user=request.user)
+        reg = get_object_or_404(
+            Registration.objects.select_related('event'),
+            id=pk,
+            user=request.user,
+        )
         if reg.status == 'cancelled':
             return Response({'detail': 'This booking has been cancelled.'}, status=status.HTTP_400_BAD_REQUEST)
+        if reg.event.status == 'cancelled':
+            return Response({'detail': 'This event has been cancelled.'}, status=status.HTTP_400_BAD_REQUEST)
         if reg.paid:
             return Response({'detail': 'This booking is already paid.'}, status=status.HTTP_400_BAD_REQUEST)
         if reg.amount_to_pay <= 0:
@@ -232,25 +432,31 @@ class CreateOrderView(APIView):
         amount_paise = int((reg.amount_to_pay * 100).to_integral_value())
         try:
             order = _razorpay().order.create(data={
-                "amount": amount_paise,
-                "currency": "INR",
-                "payment_capture": 1,
-                "receipt": f"reg_{reg.id}",
+                'amount': amount_paise,
+                'currency': 'INR',
+                'payment_capture': 1,
+                'receipt': f'reg_{reg.id}',
             })
         except Exception:
-            return Response({'detail': 'Could not create the payment order. Please try again.'},
-                            status=status.HTTP_502_BAD_GATEWAY)
+            return Response(
+                {'detail': 'Could not create the payment order. Please try again.'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
         with transaction.atomic():
-            # One row per attempt: an earlier order is never lost when the customer retries.
-            Payment.objects.create(registration=reg, order_id=order['id'], amount=amount_paise, status='created')
+            Payment.objects.create(
+                registration=reg,
+                order_id=order['id'],
+                amount=amount_paise,
+                status='created',
+            )
             reg.order_id = order['id']
             reg.save(update_fields=['order_id'])
 
         return Response({
-            "order_id": order["id"],
-            "amount": order["amount"],
-            "key": settings.RAZORPAY_KEY_ID,
+            'order_id': order['id'],
+            'amount': order['amount'],
+            'key': settings.RAZORPAY_KEY_ID,
         })
 
 
@@ -260,35 +466,48 @@ class VerifyPaymentView(APIView):
 
     def post(self, request):
         data = request.data
-        order_id = data.get("razorpay_order_id")
-        payment_id = data.get("razorpay_payment_id")
-        signature = data.get("razorpay_signature")
+        order_id = data.get('razorpay_order_id')
+        payment_id = data.get('razorpay_payment_id')
+        signature = data.get('razorpay_signature')
 
         def fail(message, code=status.HTTP_400_BAD_REQUEST):
-            return Response({"status": "Payment failed", "error": message}, status=code)
+            return Response({'status': 'Payment failed', 'error': message}, status=code)
 
         if not (order_id and payment_id and signature):
-            return fail("razorpay_order_id, razorpay_payment_id and razorpay_signature are required.")
+            return fail('razorpay_order_id, razorpay_payment_id and razorpay_signature are required.')
 
         try:
             _razorpay().utility.verify_payment_signature({
-                "razorpay_order_id": order_id,
-                "razorpay_payment_id": payment_id,
-                "razorpay_signature": signature,
+                'razorpay_order_id': order_id,
+                'razorpay_payment_id': payment_id,
+                'razorpay_signature': signature,
             })
         except Exception as e:
-            return fail(str(e) or "Payment signature could not be verified.")
+            Payment.objects.filter(
+                order_id=order_id,
+                registration__user=request.user,
+                status='created',
+            ).update(status='failed')
+            return fail(str(e) or 'Payment signature could not be verified.')
 
         with transaction.atomic():
-            payment = (Payment.objects.select_for_update().select_related('registration').filter(order_id=order_id, registration__user=request.user).first())
+            payment = (
+                Payment.objects.select_for_update()
+                .select_related('registration')
+                .filter(order_id=order_id, registration__user=request.user)
+                .first()
+            )
             if payment is None:
-                # Orders created before payment attempts were stored: fall back to the booking's order_id.
                 reg = Registration.objects.filter(order_id=order_id, user=request.user).first()
                 if reg is None:
-                    return fail("No booking found for this order on your account.")
-                payment = Payment(registration=reg, order_id=order_id,amount=int((reg.amount_to_pay * 100).to_integral_value()))
+                    return fail('No booking found for this order on your account.')
+                payment = Payment(
+                    registration=reg,
+                    order_id=order_id,
+                    amount=int((reg.amount_to_pay * 100).to_integral_value()),
+                )
             reg = payment.registration
-            if payment.status != 'success':          # a repeated verify call changes nothing
+            if payment.status != 'success':
                 payment.payment_id = payment_id
                 payment.signature = signature
                 payment.status = 'success'
@@ -296,7 +515,6 @@ class VerifyPaymentView(APIView):
                 reg.paid = True
                 reg.save(update_fields=['paid'])
 
-        # Queue the invoice AFTER the payment is saved. A broker problem must not undo or hide a recorded payment.
         task_id = None
         if not Invoice.objects.filter(registration=reg).exclude(file='').exists():
             try:
@@ -304,11 +522,16 @@ class VerifyPaymentView(APIView):
             except Exception:
                 task_id = None
 
-        reg = (Registration.objects.select_related('event', 'invoice').prefetch_related('payments').get(pk=reg.pk))
+        reg = (
+            Registration.objects.select_related('event', 'invoice')
+            .prefetch_related('payments')
+            .get(pk=reg.pk)
+        )
         return Response({
-            "status": "Payment successful",
-            "invoice_task": task_id,
-            "registration_details": RegistrationSerializer(reg, context={'request': request}).data,})
+            'status': 'Payment successful',
+            'invoice_task': task_id,
+            'registration_details': RegistrationSerializer(reg, context={'request': request}).data,
+        })
 
 
 class PaymentListView(ListAPIView):
@@ -318,4 +541,8 @@ class PaymentListView(ListAPIView):
     serializer_class = PaymentSerializer
 
     def get_queryset(self):
-        return (Payment.objects.filter(registration__user=self.request.user).select_related('registration__event').order_by('-created_at'))
+        return (
+            Payment.objects.filter(registration__user=self.request.user)
+            .select_related('registration__event')
+            .order_by('-created_at')
+        )

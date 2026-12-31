@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from event.models import Event
+from user_records.models import CustomUser_details
 from .models import Registration
 
 
@@ -8,6 +9,12 @@ class EventSummarySerializer(serializers.ModelSerializer):
         model = Event
         fields = ['id', 'title', 'slug', 'start_date', 'end_date', 'location',
                   'is_online', 'image', 'is_free', 'price', 'status']
+
+
+class AttendeeSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CustomUser_details
+        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'mob']
 
 
 class RegistrationSerializer(serializers.ModelSerializer):
@@ -33,3 +40,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
             return None
         p = max(payments, key=lambda x: x.created_at)
         return {'status': p.status, 'order_id': p.order_id, 'payment_id': p.payment_id, 'created_at': p.created_at}
+
+
+class OrganizerRegistrationSerializer(RegistrationSerializer):
+    user_detail = AttendeeSummarySerializer(source='user', read_only=True)

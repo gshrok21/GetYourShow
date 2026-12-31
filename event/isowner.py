@@ -1,21 +1,22 @@
 from rest_framework.permissions import BasePermission, SAFE_METHODS
 
+
 class IsOwner(BasePermission):
     def has_object_permission(self, request, view, obj):
-        # Allow GET (optional)
-        if request.method in SAFE_METHODS and request.user.is_authenticated:
-            return True   # only owner can even view
+        if request.method in SAFE_METHODS:
+            if obj.status == 'published':
+                return True
+            return request.user.is_authenticated and (
+                obj.organizer == request.user or request.user.is_staff
+            )
 
-        # Allow PUT, PATCH, DELETE only for owner
-        return obj.organizer == request.user
-        
+        return request.user.is_authenticated and (
+            obj.organizer == request.user or request.user.is_staff
+        )
+
 
 class myregistered(BasePermission):
     def has_object_permission(self, request, view, obj):
-        # Allow GET (optional)
-        if request.method in SAFE_METHODS and not request.user.is_authenticated:
+        if request.method in SAFE_METHODS and request.user.is_authenticated:
             return obj.user == request.user
-            # only owner can even view
-
-        # Allow PUT, PATCH, DELETE only for owner
         return False

@@ -39,7 +39,12 @@ class CustomUser_details(AbstractBaseUser,PermissionsMixin):
         
     objects=userManager()
     
-    def has_perm(self,perm):
-        return True
-    def has_module_perms(self,app_label):
-        return True
+    def has_perm(self, perm, obj=None):
+        if self.is_active and self.is_superuser:
+            return True
+        return super().has_perm(perm, obj)
+
+    def has_module_perms(self, app_label):
+        if self.is_active and self.is_superuser:
+            return True
+        return super().has_module_perms(app_label)

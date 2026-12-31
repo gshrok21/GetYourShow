@@ -1,0 +1,16 @@
+$kind: http-request
+name: ""
+url: http://127.0.0.1:8000/events/
+method: GET
+body:
+  type: json
+  content: "{\r
+
+    \    \"name\": \"Annual Fest\",\r
+
+    \    \"date\": \"2026-12-15\",\r
+
+    \    \"description\": \"This is an annual Biet Tech fest organised by IIC\"\r
+
+    }"
+order: 1000

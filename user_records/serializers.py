@@ -1,12 +1,26 @@
 from rest_framework import serializers
 from .models import CustomUser_details
 
+
 class user_serializer(serializers.ModelSerializer):
     class Meta:
         model = CustomUser_details
-        fields = '__all__'
+        fields = [
+            'id',
+            'email',
+            'username',
+            'first_name',
+            'last_name',
+            'mob',
+            'is_seller',
+            'is_active',
+            'is_staff',
+            'last_login',
+            'password',
+        ]
+        read_only_fields = ['id', 'is_active', 'is_staff', 'last_login']
         extra_kwargs = {
-            'password': {'write_only': True}
+            'password': {'write_only': True},
         }
 
     def create(self, validated_data):
