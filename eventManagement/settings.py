@@ -178,6 +178,7 @@ RAZORPAY_KEY_SECRET = config('RAZORPAY_KEY_SECRET')
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 STORAGES = {
+    # User uploaded files -> Supabase
     "default": {
         "BACKEND": "storages.backends.s3.S3Storage",
         "OPTIONS": {
@@ -192,6 +193,11 @@ STORAGES = {
             "default_acl": None,
             "querystring_auth": False,
         },
+    },
+
+    # Static files -> WhiteNoise
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 SUPABASE_URL = config("SUPABASE_URL")
