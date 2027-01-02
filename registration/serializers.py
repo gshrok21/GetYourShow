@@ -10,7 +10,7 @@ class EventSummarySerializer(serializers.ModelSerializer):
 
         model = Event
         fields = ['id', 'title', 'slug', 'start_date', 'end_date', 'location',
-                  'is_online', 'image', 'is_free', 'price', 'status']
+                  'is_online', 'image','image_url', 'is_free', 'price', 'status']
 
     def get_image_url(self, obj):
         if obj.image:

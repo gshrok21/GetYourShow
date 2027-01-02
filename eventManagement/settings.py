@@ -180,7 +180,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 STORAGES = {
     # User uploaded files -> Supabase
     "default": {
-        "BACKEND": "storages.backends.s3.S3Storage",
+        "BACKEND": "eventManagement.storage.SupabaseS3Storage",
         "OPTIONS": {
             "bucket_name": config("SUPABASE_S3_BUCKET"),
             "endpoint_url": config("SUPABASE_S3_ENDPOINT"),
