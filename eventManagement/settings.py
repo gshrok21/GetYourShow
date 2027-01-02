@@ -47,7 +47,8 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt',
     'corsheaders',
     'invoice',
-    'payments'
+    'payments',
+    'storages',
 ]
 
 MIDDLEWARE = [
@@ -176,3 +177,21 @@ RAZORPAY_KEY_SECRET = config('RAZORPAY_KEY_SECRET')
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+STORAGES = {
+    "default": {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": config("SUPABASE_S3_BUCKET"),
+            "endpoint_url": config("SUPABASE_S3_ENDPOINT"),
+            "region_name": config("SUPABASE_S3_REGION"),
+            "access_key": config("SUPABASE_S3_ACCESS_KEY"),
+            "secret_key": config("SUPABASE_S3_SECRET_KEY"),
+            "addressing_style": "path",
+            "signature_version": "s3v4",
+            "file_overwrite": False,
+            "default_acl": None,
+            "querystring_auth": False,
+        },
+    },
+}
+SUPABASE_URL = config("SUPABASE_URL")

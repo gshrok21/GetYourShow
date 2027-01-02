@@ -19,3 +19,5 @@ sqlparse==0.5.3
 weasyprint==69.0
 gunicorn
 whitenoise
+django-storages[s3]
+boto3

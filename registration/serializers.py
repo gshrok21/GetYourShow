@@ -2,13 +2,25 @@ from rest_framework import serializers
 from event.models import Event
 from user_records.models import CustomUser_details
 from .models import Registration
-
+import settings
 
 class EventSummarySerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
     class Meta:
+
         model = Event
         fields = ['id', 'title', 'slug', 'start_date', 'end_date', 'location',
                   'is_online', 'image', 'is_free', 'price', 'status']
+
+    def get_image_url(self, obj):
+        if obj.image:
+            return (
+                f"{settings.SUPABASE_URL}"
+                f"/storage/v1/object/public/"
+                f"{settings.SUPABASE_S3_BUCKET}/"
+                f"{obj.image.name}"
+            )
+        return None
 
 
 class AttendeeSummarySerializer(serializers.ModelSerializer):
