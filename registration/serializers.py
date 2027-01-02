@@ -2,7 +2,7 @@ from rest_framework import serializers
 from event.models import Event
 from user_records.models import CustomUser_details
 from .models import Registration
-import settings
+import django.conf import settings
 
 class EventSummarySerializer(serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField()
